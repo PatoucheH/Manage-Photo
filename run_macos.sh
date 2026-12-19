@@ -25,7 +25,7 @@ echo "Activation de l environnement virtuel..."
 source venv/bin/activate
 
 # Verifier et installer les dependances si manquantes
-if ! python3 -c "import PyQt5" 2>/dev/null; then
+if ! python3 -c "import PySide6" 2>/dev/null; then
     echo "Installation des dependances..."
     pip install --quiet -r requirements.txt
 fi

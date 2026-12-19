@@ -1,66 +1,47 @@
 """Custom widgets for the application"""
 
-from typing import Callable, Optional, List
-from PyQt5.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGraphicsDropShadowEffect, QWidget, QApplication, QScrollArea,
-    QRubberBand
+import time
+from typing import Callable, List, Optional
+
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor, QCursor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QPolygon
 )
-from PyQt5.QtCore import Qt, QPoint, QRect, QSize, QMimeData, pyqtSignal, QTimer, QObject
-from PyQt5.QtGui import QFont, QColor, QDrag, QPixmap, QCursor, QPainter, QLinearGradient, QPolygon
+from PySide6.QtWidgets import (
+    QAbstractButton, QApplication, QHBoxLayout, QLabel, QPushButton, QRubberBand, QScrollArea,
+    QWidget
+)
 
-from ..models import PhotoItem
 from ..i18n import tr
-from .dialogs import ImageViewerDialog
-from .styles import Colors, SYSTEM_FONT
-import sip
+from ..models import PhotoItem
+from . import icons
+from .styles import SYSTEM_FONT, Colors, qcolor
 
 
-class DragManager(QObject):
-    """Global drag state manager"""
+def is_alive(obj) -> bool:
+    """False once the underlying C++ object has been deleted."""
+    return obj is not None and shiboken6.isValid(obj)
 
-    drag_started = pyqtSignal()
-    drag_ended = pyqtSignal()
 
-    _instance = None
-
-    @classmethod
-    def instance(cls):
-        if cls._instance is None:
-            cls._instance = DragManager()
-        return cls._instance
-
-    def __init__(self):
-        super().__init__()
-        self._is_dragging = False
-
-    def start_drag(self):
-        """Called when a photo drag starts"""
-        if not self._is_dragging:
-            self._is_dragging = True
-            self.drag_started.emit()
-
-    def end_drag(self):
-        """Called when a photo drag ends"""
-        if self._is_dragging:
-            self._is_dragging = False
-            self.drag_ended.emit()
-
-    def is_dragging(self):
-        return self._is_dragging
+def ui_font(size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    font = QFont(SYSTEM_FONT)
+    font.setPixelSize(size)
+    font.setWeight(weight)
+    return font
 
 
 class SelectionManager(QObject):
     """Tracks which photo indices are currently selected."""
 
-    changed = pyqtSignal()
+    changed = Signal()
 
     def __init__(self):
         super().__init__()
         self._selected = set()
 
     def selected(self):
-        """Return sorted list of selected indices."""
         return sorted(self._selected)
 
     def count(self):
@@ -88,23 +69,399 @@ class SelectionManager(QObject):
         self.changed.emit()
 
 
-class SelectableContainer(QWidget):
-    """Container that supports rubber-band (click-drag rectangle) selection.
+class ScrollZoneIndicator(QWidget):
+    """Visual indicator for scroll zones while moving photos"""
 
-    Clicking and dragging over empty space draws a selection rectangle and
-    selects every PhotoCard it touches, like selecting files in a folder.
+    def __init__(self, direction: str, parent=None):
+        super().__init__(parent)
+        self.direction = direction  # "up" or "down"
+        self.active = False
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.hide()
+
+    def set_active(self, active: bool):
+        if self.active != active:
+            self.active = active
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect()
+        strong = qcolor(Colors.PRIMARY, 150 if self.active else 70)
+        clear = qcolor(Colors.PRIMARY, 0)
+        gradient = QLinearGradient(0, 0, 0, rect.height())
+        gradient.setColorAt(0, strong if self.direction == "up" else clear)
+        gradient.setColorAt(1, clear if self.direction == "up" else strong)
+        painter.fillRect(rect, gradient)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 200 if self.active else 120))
+        cx, s = rect.width() // 2, 12
+        if self.direction == "up":
+            cy = rect.height() // 3
+            points = [QPoint(cx, cy - s), QPoint(cx - s, cy + s // 2), QPoint(cx + s, cy + s // 2)]
+        else:
+            cy = rect.height() * 2 // 3
+            points = [QPoint(cx, cy + s), QPoint(cx - s, cy - s // 2), QPoint(cx + s, cy - s // 2)]
+        painter.drawPolygon(QPolygon(points))
+        painter.end()
+
+
+class AutoScrollArea(QScrollArea):
+    """Scroll area that scrolls by itself when the pointer nears its top or
+    bottom edge while photos are being moved or a selection rectangle drawn.
+    The mouse wheel keeps working meanwhile."""
+
+    EDGE = 80  # px from the edge where auto-scroll starts
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self._speed = 0
+        self._indicators = False
+        self._top = ScrollZoneIndicator("up", self)
+        self._bottom = ScrollZoneIndicator("down", self)
+
+    def begin_auto_scroll(self, indicators: bool = False) -> None:
+        self._indicators = indicators
+        if indicators:
+            self._place_indicators()
+            for ind in (self._top, self._bottom):
+                ind.show()
+                ind.raise_()
+        self._timer.start()
+
+    def track(self, global_pos: QPoint) -> None:
+        """Set the auto-scroll speed from the pointer position."""
+        y = self.viewport().mapFromGlobal(global_pos).y()
+        h = self.viewport().height()
+        if y < self.EDGE:
+            self._speed = -max(3, min(40, (self.EDGE - y) // 2))
+        elif y > h - self.EDGE:
+            self._speed = max(3, min(40, (y - (h - self.EDGE)) // 2))
+        else:
+            self._speed = 0
+        self._top.set_active(self._speed < 0)
+        self._bottom.set_active(self._speed > 0)
+
+    def end_auto_scroll(self) -> None:
+        self._timer.stop()
+        self._speed = 0
+        for ind in (self._top, self._bottom):
+            ind.set_active(False)
+            ind.hide()
+
+    def _tick(self) -> None:
+        if self._speed:
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.value() + self._speed)
+
+    def _place_indicators(self) -> None:
+        vp = self.viewport().geometry()
+        self._top.setGeometry(vp.x(), vp.y(), vp.width(), self.EDGE)
+        self._bottom.setGeometry(vp.x(), vp.bottom() - self.EDGE + 1, vp.width(), self.EDGE)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_indicators()
+
+
+class LoadMoreButton(QPushButton):
+    """Button that also fires when moved photos are held over it"""
+
+    load_triggered = Signal()
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setObjectName("loadMore")
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(700)
+        self._timer.timeout.connect(self._fire)
+        self._hovered = False
+
+    def set_drag_hover(self, value: bool) -> None:
+        if value == self._hovered:
+            return
+        self._hovered = value
+        self.setProperty("dragHover", value)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        if value:
+            self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _fire(self) -> None:
+        self.set_drag_hover(False)
+        self.load_triggered.emit()
+
+
+class LayoutButton(QAbstractButton):
+    """Photos-per-page choice drawn as a miniature page grid"""
+
+    def __init__(self, count: int, cols: int, rows: int, parent=None):
+        super().__init__(parent)
+        self.count, self.cols, self.rows = count, cols, rows
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(76)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setToolTip(f"{count} photos ({cols}×{rows})")
+        self.setAccessibleName(f"{count} photos ({cols}×{rows})")
+
+    def sizeHint(self):
+        return QSize(80, 76)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def paintEvent(self, event):
+        c = Colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setBrush(qcolor(c.PRIMARY_SOFT if on else c.CONTROL))
+        border = c.PRIMARY if on or self.hasFocus() else (c.TEXT_MUTED if self.underMouse() else c.BORDER_STRONG)
+        p.setPen(QPen(qcolor(border), 2 if on else 1))
+        p.drawRoundedRect(r, 10, 10)
+
+        cell_h = 7 if self.rows == 3 else 10
+        cell_w, gap = 9, 2
+        grid_w = self.cols * cell_w + (self.cols - 1) * gap
+        grid_h = self.rows * cell_h + (self.rows - 1) * gap
+        x0 = (self.width() - grid_w) / 2
+        y0 = self.height() / 2 - grid_h - 2
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(c.PRIMARY if on else c.TEXT_MUTED))
+        for i in range(self.count):
+            cx = x0 + (i % self.cols) * (cell_w + gap)
+            cy = y0 + (i // self.cols) * (cell_h + gap)
+            p.drawRoundedRect(QRectF(cx, cy, cell_w, cell_h), 2, 2)
+
+        p.setPen(qcolor(c.TEXT))
+        p.setFont(ui_font(12, QFont.Weight.DemiBold))
+        p.drawText(QRectF(0, self.height() / 2 + 6, self.width(), 18),
+                   Qt.AlignmentFlag.AlignCenter, f"{self.count} · {self.cols}×{self.rows}")
+        p.end()
+
+
+class PageHeader(QWidget):
+    """'PAGE 2 ————' separator between groups of photos in the grid"""
+
+    def __init__(self, number: int, parent=None):
+        super().__init__(parent)
+        self.number = number
+        self.setFixedHeight(24)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        font = ui_font(12, QFont.Weight.DemiBold)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
+        p.setFont(font)
+        text = tr("page_label", n=self.number).upper()
+        p.setPen(qcolor(Colors.TEXT_MUTED))
+        tw = QFontMetrics(font).horizontalAdvance(text)
+        p.drawText(QRect(0, 0, tw + 2, self.height()), Qt.AlignmentFlag.AlignVCenter, text)
+        p.fillRect(QRect(tw + 14, self.height() // 2, self.width() - tw - 14, 1), qcolor(Colors.BORDER))
+        p.end()
+
+
+class CardActions(QWidget):
+    """View / rotate / remove buttons shown over the hovered card.
+
+    One instance is shared by every card and moved onto the card under the
+    mouse, so cards themselves have no child widgets at all.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.card = None
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self._buttons = []
+        for name, tip, action in (("eye", "view", "_show_full_image"),
+                                  ("rotate", "rotate", "_rotate"),
+                                  ("trash", "delete", "_delete")):
+            btn = QPushButton(self)
+            btn.setObjectName("cardAction")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setIconSize(QSize(16, 16))
+            btn.clicked.connect(lambda _=False, a=action: self._run(a))
+            btn.setProperty("tip", tip)
+            row.addWidget(btn, 1)
+            self._buttons.append((btn, name))
+        self.hide()
+        self.retranslate()
+        self.refresh_theme()
+
+    def _run(self, action: str) -> None:
+        card = self.card
+        if is_alive(card):
+            getattr(card, action)()
+
+    def retranslate(self) -> None:
+        for btn, _ in self._buttons:
+            text = tr(btn.property("tip"))
+            btn.setToolTip(text)
+            btn.setAccessibleName(text)
+
+    def refresh_theme(self) -> None:
+        for btn, name in self._buttons:
+            btn.setIcon(icons.icon(name, "#FF9A90" if name == "trash" else "#FFFFFF", 16))
+
+    def attach(self, card: "PhotoCard") -> None:
+        self.card = card
+        self.setParent(card)
+        self.setGeometry(8, card.TILE_H - 8 - 32, card.width() - 16, 32)
+        self.show()
+        self.raise_()
+
+    def detach(self, card: Optional["PhotoCard"] = None) -> None:
+        """Take the buttons off `card` (any card if None), e.g. before it is deleted."""
+        if card is None or self.card is card:
+            self.hide()
+            self.setParent(None)
+            self.card = None
+
+
+class PhotoMover(QObject):
+    """Moves photos inside the grid by dragging them with the mouse.
+
+    Unlike a system drag & drop (QDrag), the application keeps receiving
+    every event meanwhile: the mouse wheel scrolls the grid, the grid also
+    scrolls by itself near its edges, and Esc cancels.
+    """
+
+    def __init__(self, window: QWidget, scroll_area: AutoScrollArea, load_more: LoadMoreButton,
+                 on_move: Callable[[List[int], int], None]):
+        super().__init__(window)
+        self.window = window
+        self.scroll_area = scroll_area
+        self.load_more = load_more
+        self.on_move = on_move
+        self.sources: List[int] = []
+        self._source_cards: List["PhotoCard"] = []
+        self._target: Optional["PhotoCard"] = None
+        self._ghost = QLabel(window)
+        self._ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._ghost.hide()
+        scroll_area.verticalScrollBar().valueChanged.connect(self._on_scrolled)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.sources)
+
+    def start(self, cards: List["PhotoCard"], pixmap: QPixmap, global_pos: QPoint) -> None:
+        self._source_cards = cards
+        self.sources = [c.index for c in cards]
+        for card in cards:
+            card.set_drag_state("drag")
+        self._ghost.setPixmap(pixmap)
+        self._ghost.adjustSize()
+        self._ghost.show()
+        self._ghost.raise_()
+        self.scroll_area.begin_auto_scroll(indicators=True)
+        QApplication.instance().installEventFilter(self)
+        self.move_to(global_pos)
+
+    def move_to(self, global_pos: QPoint) -> None:
+        if not self.active:
+            return
+        self._ghost.move(self.window.mapFromGlobal(global_pos) + QPoint(14, 14))
+        self.scroll_area.track(global_pos)
+        self._update_target(global_pos)
+
+    def _on_scrolled(self) -> None:
+        if self.active:
+            self._update_target(QCursor.pos())
+
+    def _update_target(self, global_pos: QPoint) -> None:
+        widget = QApplication.widgetAt(global_pos)
+        card = None
+        over_load_more = False
+        while widget is not None:
+            if isinstance(widget, PhotoCard):
+                card = widget
+                break
+            if widget is self.load_more:
+                over_load_more = True
+                break
+            widget = widget.parentWidget()
+        if card is not None and card.index in self.sources:
+            card = None
+        if card is not self._target:
+            if is_alive(self._target):
+                self._target.set_drag_state("")
+            self._target = card
+            if card is not None:
+                card.set_drag_state("drop")
+        self.load_more.set_drag_hover(over_load_more and self.load_more.isVisible())
+
+    def finish(self) -> None:
+        """Drop on the card under the pointer (if any)."""
+        target = self._target
+        sources = list(self.sources)
+        self._cleanup()
+        if is_alive(target) and sources:
+            self.on_move(sources, target.index)
+
+    def cancel(self) -> None:
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        QApplication.instance().removeEventFilter(self)
+        self.scroll_area.end_auto_scroll()
+        self.load_more.set_drag_hover(False)
+        self._ghost.hide()
+        for card in self._source_cards + [self._target]:
+            if is_alive(card):
+                card.set_drag_state("")
+        self._source_cards, self._target, self.sources = [], None, []
+
+    def eventFilter(self, obj, event) -> bool:
+        # While moving: Esc cancels, every other key is ignored (Delete, R...
+        # would change the photo list under the move)
+        if event.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+                self.cancel()
+            event.accept()
+            return True
+        return False
+
+
+class SelectableContainer(QWidget):
+    """Grid background: drawing a rectangle selects every card it touches.
+
+    The grid scrolls by itself when the rectangle reaches its top or bottom,
+    and with the mouse wheel.
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._rubber = QRubberBand(QRubberBand.Rectangle, self)
+        self._rubber = QRubberBand(QRubberBand.Shape.Rectangle, self)
         self._origin = None
         self._base_selection = set()
         self.cards_provider = None  # callable -> list[PhotoCard]
         self.selection = None       # SelectionManager
+        self.scroll_area: Optional[AutoScrollArea] = None
+
+    def attach_scroll_area(self, area: AutoScrollArea) -> None:
+        self.scroll_area = area
+        area.verticalScrollBar().valueChanged.connect(self._on_scrolled)
 
     def _card_under(self, widget):
-        """Walk up from widget to find an enclosing PhotoCard, if any."""
         while widget is not None and widget is not self:
             if isinstance(widget, PhotoCard):
                 return widget
@@ -112,27 +469,28 @@ class SelectableContainer(QWidget):
         return None
 
     def mousePressEvent(self, event):
-        if (event.button() == Qt.LeftButton and self.selection is not None
-                and self._card_under(self.childAt(event.pos())) is None):
-            # Starting a rubber-band selection on empty space
-            self._origin = event.pos()
+        pos = event.position().toPoint()
+        if (event.button() == Qt.MouseButton.LeftButton and self.selection is not None
+                and self._card_under(self.childAt(pos)) is None):
+            self._origin = pos
             self._rubber.setGeometry(QRect(self._origin, QSize()))
             self._rubber.show()
-            if event.modifiers() & Qt.ControlModifier:
-                # Keep existing selection as a base to extend
+            if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
                 self._base_selection = set(self.selection.selected())
             else:
                 self._base_selection = set()
                 self.selection.clear()
+            if self.scroll_area is not None:
+                self.scroll_area.begin_auto_scroll()
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._origin is not None:
-            rect = QRect(self._origin, event.pos()).normalized()
-            self._rubber.setGeometry(rect)
-            self._update_selection(rect)
+            if self.scroll_area is not None:
+                self.scroll_area.track(event.globalPosition().toPoint())
+            self._update_rubber(event.position().toPoint())
             event.accept()
             return
         super().mouseMoveEvent(event)
@@ -141,297 +499,50 @@ class SelectableContainer(QWidget):
         if self._origin is not None:
             self._rubber.hide()
             self._origin = None
+            if self.scroll_area is not None:
+                self.scroll_area.end_auto_scroll()
             event.accept()
             return
         super().mouseReleaseEvent(event)
 
-    def _update_selection(self, rect: QRect):
+    def _on_scrolled(self) -> None:
+        # The content moved under a still pointer: stretch the rectangle with it
+        if self._origin is not None:
+            self._update_rubber(self.mapFromGlobal(QCursor.pos()))
+
+    def _update_rubber(self, pos: QPoint) -> None:
+        rect = QRect(self._origin, pos).normalized()
+        self._rubber.setGeometry(rect)
         if not self.cards_provider or self.selection is None:
             return
         hit = set(self._base_selection)
         for card in self.cards_provider():
-            if sip.isdeleted(card):
+            if not is_alive(card) or not card.isVisible():
                 continue
-            top_left = card.mapTo(self, QPoint(0, 0))
-            card_rect = QRect(top_left, card.size())
-            if rect.intersects(card_rect):
+            if rect.intersects(QRect(card.mapTo(self, QPoint(0, 0)), card.size())):
                 hit.add(card.index)
         self.selection.set_selection(hit)
 
 
-class ScrollZoneIndicator(QWidget):
-    """Visual indicator for scroll zones during drag"""
+class PhotoCard(QWidget):
+    """Photo tile: thumbnail, file name, selection badge.
 
-    def __init__(self, direction: str, parent=None):
-        super().__init__(parent)
-        self.direction = direction  # "up" or "down"
-        self.active = False
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.hide()
+    Painted by hand, with no style sheet and no child widgets (the hover
+    buttons are one shared CardActions), so hundreds of cards stay cheap to
+    create, restyle and repaint.
 
-    def set_active(self, active: bool):
-        """Set whether this zone is being hovered"""
-        self.active = active
-        self.update()
+    Mouse: a click selects / deselects the photo (no Ctrl needed; Shift+click
+    selects a range). Dragging a selected photo moves the whole selection;
+    dragging an unselected photo moves that photo alone.
+    """
 
-    def paintEvent(self, event):
-        """Draw the scroll zone indicator"""
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+    actions: Optional[CardActions] = None  # shared, set by the main window
+    mover: Optional[PhotoMover] = None     # shared, set by the main window
+    cards_provider: Optional[Callable[[], List["PhotoCard"]]] = None
 
-        rect = self.rect()
-
-        # Create gradient
-        if self.direction == "up":
-            gradient = QLinearGradient(0, 0, 0, rect.height())
-            if self.active:
-                gradient.setColorAt(0, QColor(99, 102, 241, 150))
-                gradient.setColorAt(1, QColor(99, 102, 241, 0))
-            else:
-                gradient.setColorAt(0, QColor(99, 102, 241, 80))
-                gradient.setColorAt(1, QColor(99, 102, 241, 0))
-        else:
-            gradient = QLinearGradient(0, 0, 0, rect.height())
-            if self.active:
-                gradient.setColorAt(0, QColor(99, 102, 241, 0))
-                gradient.setColorAt(1, QColor(99, 102, 241, 150))
-            else:
-                gradient.setColorAt(0, QColor(99, 102, 241, 0))
-                gradient.setColorAt(1, QColor(99, 102, 241, 80))
-
-        painter.fillRect(rect, gradient)
-
-        # Draw arrow
-        painter.setPen(Qt.NoPen)
-        if self.active:
-            painter.setBrush(QColor(255, 255, 255, 200))
-        else:
-            painter.setBrush(QColor(255, 255, 255, 120))
-
-        center_x = rect.width() // 2
-        arrow_size = 12
-
-        if self.direction == "up":
-            # Arrow pointing up
-            center_y = rect.height() // 3
-            points = [
-                QPoint(center_x, center_y - arrow_size),
-                QPoint(center_x - arrow_size, center_y + arrow_size // 2),
-                QPoint(center_x + arrow_size, center_y + arrow_size // 2)
-            ]
-        else:
-            # Arrow pointing down
-            center_y = rect.height() * 2 // 3
-            points = [
-                QPoint(center_x, center_y + arrow_size),
-                QPoint(center_x - arrow_size, center_y - arrow_size // 2),
-                QPoint(center_x + arrow_size, center_y - arrow_size // 2)
-            ]
-
-        painter.drawPolygon(QPolygon(points))
-
-        painter.end()
-
-
-class AutoScrollArea(QScrollArea):
-    """QScrollArea that auto-scrolls when dragging near edges"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-
-        # Auto-scroll settings
-        self._scroll_timer = QTimer(self)
-        self._scroll_timer.setInterval(30)  # Smooth scrolling
-        self._scroll_timer.timeout.connect(self._do_auto_scroll)
-        self._scroll_speed = 0
-        self._visual_margin = 80  # Visual indicator size
-        self._scroll_margin = 100  # Detection zone (larger than visual for better UX)
-
-        # Visual indicators
-        self._top_indicator = ScrollZoneIndicator("up", self)
-        self._bottom_indicator = ScrollZoneIndicator("down", self)
-
-        # Connect to global drag manager
-        DragManager.instance().drag_started.connect(self._on_drag_started)
-        DragManager.instance().drag_ended.connect(self._on_drag_ended)
-
-    def _on_drag_started(self):
-        """Show indicators when any drag starts"""
-        self._update_indicator_positions()
-        self._top_indicator.show()
-        self._bottom_indicator.show()
-        self._top_indicator.raise_()
-        self._bottom_indicator.raise_()
-        self._scroll_timer.start()
-
-    def _on_drag_ended(self):
-        """Hide indicators when drag ends"""
-        self._scroll_timer.stop()
-        self._scroll_speed = 0
-        self._top_indicator.set_active(False)
-        self._bottom_indicator.set_active(False)
-        self._top_indicator.hide()
-        self._bottom_indicator.hide()
-
-    def resizeEvent(self, event):
-        """Reposition indicators on resize"""
-        super().resizeEvent(event)
-        self._update_indicator_positions()
-
-    def _update_indicator_positions(self):
-        """Update indicator positions (visual size, detection is larger)"""
-        width = self.width()
-        self._top_indicator.setGeometry(0, 0, width, self._visual_margin)
-        self._bottom_indicator.setGeometry(0, self.height() - self._visual_margin, width, self._visual_margin)
-
-    def dragEnterEvent(self, event):
-        """Accept drag and start auto-scroll detection"""
-        if event.mimeData().hasText():
-            event.acceptProposedAction()
-        else:
-            event.ignore()
-
-    def dragMoveEvent(self, event):
-        """Update scroll direction based on cursor position"""
-        if event.mimeData().hasText():
-            event.acceptProposedAction()
-            pos = event.pos()
-
-            # Check if near top or bottom edge (using larger detection zone)
-            if pos.y() < self._scroll_margin:
-                # Near top - scroll up
-                distance = self._scroll_margin - pos.y()
-                self._scroll_speed = -max(5, int(distance / 2))
-                self._top_indicator.set_active(True)
-                self._bottom_indicator.set_active(False)
-            elif pos.y() > self.height() - self._scroll_margin:
-                # Near bottom - scroll down
-                distance = pos.y() - (self.height() - self._scroll_margin)
-                self._scroll_speed = max(5, int(distance / 2))
-                self._top_indicator.set_active(False)
-                self._bottom_indicator.set_active(True)
-            else:
-                self._scroll_speed = 0
-                self._top_indicator.set_active(False)
-                self._bottom_indicator.set_active(False)
-        else:
-            event.ignore()
-
-    def dragLeaveEvent(self, event):
-        """Pause auto-scroll when drag leaves scroll area but keep indicators visible"""
-        self._scroll_speed = 0
-        self._top_indicator.set_active(False)
-        self._bottom_indicator.set_active(False)
-
-    def dropEvent(self, event):
-        """Stop auto-scroll on drop"""
-        self._scroll_speed = 0
-        event.ignore()  # Let child widgets handle the drop
-
-    def _do_auto_scroll(self):
-        """Perform the auto-scroll"""
-        if self._scroll_speed != 0:
-            scrollbar = self.verticalScrollBar()
-            scrollbar.setValue(scrollbar.value() + self._scroll_speed)
-
-
-class LoadMoreButton(QPushButton):
-    """Button that can be triggered by hovering with a dragged photo"""
-
-    load_triggered = pyqtSignal()
-
-    def __init__(self, text: str, parent=None):
-        super().__init__(text, parent)
-        self.setAcceptDrops(True)
-
-        # Timer for hover-to-trigger
-        self._timer = QTimer(self)
-        self._timer.setInterval(50)
-        self._timer.timeout.connect(self._update_progress)
-        self._hold_time = 1000  # 1 second to trigger
-        self._elapsed = 0
-        self._progress = 0.0
-        self._is_drag_hover = False
-
-        # Store original style
-        self._base_style = ""
-
-    def set_base_style(self, style: str):
-        """Set the base style for the button"""
-        self._base_style = style
-        self.setStyleSheet(style)
-
-    def _update_progress(self):
-        """Update progress towards triggering load"""
-        self._elapsed += 50
-        self._progress = min(1.0, self._elapsed / self._hold_time)
-
-        # Update visual feedback
-        self._update_style()
-
-        if self._progress >= 1.0:
-            self._timer.stop()
-            self._reset_state()
-            self.load_triggered.emit()
-
-    def _update_style(self):
-        """Update button style based on progress"""
-        if self._is_drag_hover:
-            # Interpolate color based on progress
-            alpha = int(100 + 155 * self._progress)
-            self.setStyleSheet(f"""
-                QPushButton {{
-                    background: rgba(99, 102, 241, {int(50 + 100 * self._progress)});
-                    color: white;
-                    border: 3px solid rgba(99, 102, 241, {alpha});
-                    border-radius: 12px;
-                    padding: 20px;
-                    font-size: 14px;
-                    font-weight: bold;
-                }}
-            """)
-        else:
-            self.setStyleSheet(self._base_style)
-
-    def _reset_state(self):
-        """Reset the hover state"""
-        self._timer.stop()
-        self._elapsed = 0
-        self._progress = 0.0
-        self._is_drag_hover = False
-        self.setStyleSheet(self._base_style)
-
-    def dragEnterEvent(self, event):
-        """Start progress timer when drag enters"""
-        if event.mimeData().hasText():
-            text = event.mimeData().text()
-            if text and any(p.strip().isdigit() for p in text.split(",")):
-                event.acceptProposedAction()
-                self._is_drag_hover = True
-                self._elapsed = 0
-                self._progress = 0.0
-                self._timer.start()
-                self._update_style()
-                return
-        event.ignore()
-
-    def dragLeaveEvent(self, event):
-        """Stop timer when drag leaves"""
-        self._reset_state()
-
-    def dropEvent(self, event):
-        """Handle drop - trigger load immediately"""
-        self._reset_state()
-        self.load_triggered.emit()
-        event.ignore()  # Don't consume the drop
-
-
-class PhotoCard(QFrame):
-    """Modern photo card with thumbnail and action buttons"""
-
-    # Signal emitted when a card is dropped onto another
-    photo_moved = pyqtSignal(int, int)  # from_index, to_index
+    MIN_WIDTH = 168  # cards widen to fill the row
+    TILE_H = 150
+    HEIGHT = TILE_H + 28
 
     def __init__(
         self,
@@ -440,7 +551,8 @@ class PhotoCard(QFrame):
         on_delete: Callable[[int], None],
         on_rotate: Callable[[int], None],
         on_move: Optional[Callable[[List[int], int], None]] = None,
-        selection: Optional["SelectionManager"] = None
+        selection: Optional[SelectionManager] = None,
+        on_view: Optional[Callable[[int], None]] = None,
     ):
         super().__init__()
         self.photo = photo
@@ -448,379 +560,246 @@ class PhotoCard(QFrame):
         self.on_delete = on_delete
         self.on_rotate = on_rotate
         self.on_move = on_move
+        self.on_view = on_view
         self.selection = selection
         self._selected = False
         self._hover = False
-        self._drag_start_pos = None
-        self._dragged = False
-        self._suppress_release_click = False
+        self._state = ""  # "", "drop", "drag"
+        self._press_pos = None
+        self._dragging = False
+        self._handled_on_press = False
+        self._last_toggle = 0.0       # time of the last click toggle
+        self._selected_before = False  # selection state before a click sequence
+        self._scaled = None  # (key, QPixmap) cache of the drawn thumbnail
 
-        # Enable drag & drop
-        self.setAcceptDrops(True)
+        self.setFixedSize(self.MIN_WIDTH, self.HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(photo.filename)
 
-        self._setup_ui()
-        self._load_image()
+    # --- appearance ---------------------------------------------------------
 
-    def _setup_ui(self) -> None:
-        """Setup the card interface"""
-        self.setObjectName("photoCard")
-        self.setFixedSize(180, 255)  # Larger card with bigger buttons
-        self.setCursor(Qt.OpenHandCursor)  # Indicate draggable
+    def set_card_width(self, width: int) -> None:
+        if width != self.width():
+            self.setFixedSize(width, self.HEIGHT)
+            self._scaled = None
+            if self.actions is not None and self.actions.card is self:
+                self.actions.attach(self)
 
-        # Base style
-        self.setStyleSheet(self._card_stylesheet())
+    def refresh_theme(self) -> None:
+        self.update()
 
-        # Shadow effect
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(20)
-        shadow.setXOffset(0)
-        shadow.setYOffset(4)
-        shadow.setColor(QColor(0, 0, 0, 50))
-        self.setGraphicsEffect(shadow)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(6)
-
-        # Image container with rounded corners
-        img_container = QFrame()
-        img_container.setFixedSize(164, 140)
-        img_container.setStyleSheet(f"""
-            QFrame {{
-                background: {Colors.BG_DARK};
-                border-radius: 10px;
-            }}
-        """)
-
-        img_layout = QVBoxLayout(img_container)
-        img_layout.setContentsMargins(0, 0, 0, 0)
-
-        # Let clicks on the image area fall through to the card (for drag/select)
-        img_container.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-
-        # Image label (no click - use button instead)
-        self.img_label = QLabel()
-        self.img_label.setFixedSize(164, 140)
-        self.img_label.setAlignment(Qt.AlignCenter)
-        self.img_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.img_label.setStyleSheet(f"""
-            QLabel {{
-                background: {Colors.BG_DARK};
-                border-radius: 10px;
-            }}
-        """)
-        img_layout.addWidget(self.img_label)
-
-        layout.addWidget(img_container, alignment=Qt.AlignCenter)
-
-        # Action buttons container
-        btn_container = QVBoxLayout()
-        btn_container.setSpacing(6)
-        btn_container.setContentsMargins(0, 8, 0, 0)  # margin-top of 8px
-
-        # View button - full width on its own row
-        view_btn = QPushButton(tr("view"))
-        view_btn.setFixedHeight(40)
-        view_btn.setCursor(Qt.PointingHandCursor)
-        view_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {Colors.BG_DARK};
-                color: {Colors.TEXT_PRIMARY};
-                border: none;
-                border-radius: 8px;
-                font-size: 18px;
-                font-weight: bold;
-                font-family: "{SYSTEM_FONT}";
-            }}
-            QPushButton:hover {{
-                background: {Colors.PRIMARY};
-                color: white;
-            }}
-        """)
-        view_btn.clicked.connect(self._show_full_image)
-        btn_container.addWidget(view_btn)
-
-        # Second row: Rotate and Delete buttons (50% each)
-        btn_row2 = QHBoxLayout()
-        btn_row2.setSpacing(6)
-        btn_row2.setContentsMargins(0, 0, 0, 0)
-
-        # Rotate button - large icon
-        rotate_btn = QPushButton("↻")
-        rotate_btn.setFixedHeight(40)
-        rotate_btn.setCursor(Qt.PointingHandCursor)
-        rotate_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {Colors.BG_DARK};
-                color: {Colors.TEXT_PRIMARY};
-                border: none;
-                border-radius: 8px;
-                font-size: 28px;
-                font-family: "{SYSTEM_FONT}";
-            }}
-            QPushButton:hover {{
-                background: {Colors.PRIMARY};
-                color: white;
-            }}
-        """)
-        rotate_btn.clicked.connect(self._rotate)
-        btn_row2.addWidget(rotate_btn, 1)  # stretch factor 1
-
-        # Delete button - large icon
-        delete_btn = QPushButton("×")
-        delete_btn.setFixedHeight(40)
-        delete_btn.setCursor(Qt.PointingHandCursor)
-        delete_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {Colors.BG_DARK};
-                color: {Colors.DANGER};
-                border: none;
-                border-radius: 8px;
-                font-size: 32px;
-                font-weight: bold;
-                font-family: "{SYSTEM_FONT}";
-            }}
-            QPushButton:hover {{
-                background: {Colors.DANGER};
-                color: white;
-            }}
-        """)
-        delete_btn.clicked.connect(self._delete)
-        btn_row2.addWidget(delete_btn, 1)  # stretch factor 1
-
-        btn_container.addLayout(btn_row2)
-        layout.addLayout(btn_container)
-
-    def _card_stylesheet(self, drop_target: bool = False) -> str:
-        """Build the card stylesheet based on selection / drop-target state."""
-        if drop_target:
-            border = f"2px solid {Colors.SUCCESS}"
-            hover = ""
-        elif self._selected:
-            border = f"3px solid {Colors.PRIMARY}"
-            hover = ""
-        else:
-            border = "2px solid transparent"
-            hover = f"QFrame#photoCard:hover {{ border: 2px solid {Colors.PRIMARY}; }}"
-        return (
-            f"QFrame#photoCard {{ background: {Colors.BG_CARD}; "
-            f"border-radius: 14px; border: {border}; }} {hover}"
-        )
+    def refresh_image(self) -> None:
+        self._scaled = None
+        self.update()
 
     def set_selected(self, value: bool) -> None:
-        """Update the selected state and refresh the visual."""
         if self._selected != value:
             self._selected = value
-            self.setStyleSheet(self._card_stylesheet())
+            self.update()
 
-    def _add_count_badge(self, pixmap: QPixmap, count: int) -> QPixmap:
-        """Overlay a circular badge showing how many photos are being dragged."""
-        result = QPixmap(pixmap.size())
-        result.fill(Qt.transparent)
-        painter = QPainter(result)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.drawPixmap(0, 0, pixmap)
+    def set_drag_state(self, state: str) -> None:
+        if self._state != state:
+            self._state = state
+            self.update()
 
-        d = 26  # badge diameter
-        x = pixmap.width() - d - 3
-        y = 3
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(Colors.PRIMARY))
-        painter.drawEllipse(x, y, d, d)
-
-        painter.setPen(QColor("white"))
-        painter.setFont(QFont(SYSTEM_FONT, 12, QFont.Bold))
-        painter.drawText(QRect(x, y, d, d), Qt.AlignCenter, str(count))
-        painter.end()
-        return result
-
-    def _load_image(self) -> None:
-        """Load the thumbnail"""
-        pixmap = self.photo.get_pixmap()
-        if pixmap:
-            # Scale while maintaining aspect ratio
-            scaled = pixmap.scaled(
-                154, 130,
-                Qt.KeepAspectRatio,
-                Qt.SmoothTransformation
+    def _thumb_pixmap(self, box: QRect) -> Optional[QPixmap]:
+        source = self.photo.get_pixmap() if self.photo.thumbnail_loaded else None
+        if source is None:
+            return None
+        dpr = self.devicePixelRatioF()
+        key = (source.cacheKey(), box.width(), box.height(), dpr)
+        if self._scaled is None or self._scaled[0] != key:
+            scaled = source.scaled(
+                int(box.width() * dpr), int(box.height() * dpr),
+                Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
             )
-            self.img_label.setPixmap(scaled)
+            scaled.setDevicePixelRatio(dpr)
+            self._scaled = (key, scaled)
+        return self._scaled[1]
+
+    def paintEvent(self, event) -> None:
+        c = Colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        tile = QRectF(1, 1, self.width() - 2, self.TILE_H - 2)
+        if self._state == "drag":
+            p.setOpacity(0.45)
+
+        # Tile + border
+        if self._state == "drop":
+            pen = QPen(qcolor(c.SUCCESS), 3)
+        elif self._state == "drag":
+            pen = QPen(qcolor(c.PRIMARY), 2, Qt.PenStyle.DashLine)
+        elif self._selected:
+            pen = QPen(qcolor(c.PRIMARY), 2)
+        elif self._hover:
+            pen = QPen(qcolor(c.TEXT_MUTED), 1)
         else:
-            self.img_label.setText("Error")
-            self.img_label.setStyleSheet(f"""
-                QLabel {{
-                    background: {Colors.BG_DARK};
-                    color: {Colors.DANGER};
-                    border-radius: 10px;
-                }}
-            """)
+            pen = QPen(qcolor(c.BORDER), 1)
+        p.setPen(pen)
+        p.setBrush(qcolor(c.SURFACE))
+        p.drawRoundedRect(tile, 12, 12)
+
+        # Thumbnail
+        box = QRect(10, 10, self.width() - 20, self.TILE_H - 20)
+        if self.photo.thumbnail_loaded and self.photo.get_pixmap() is None:
+            p.setPen(qcolor(c.DANGER))
+            p.setFont(ui_font(13))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, tr("error"))
+        else:
+            pix = self._thumb_pixmap(box)
+            if pix is not None:
+                w = pix.width() / pix.devicePixelRatio()
+                h = pix.height() / pix.devicePixelRatio()
+                target = QRectF(box.x() + (box.width() - w) / 2, box.y() + (box.height() - h) / 2, w, h)
+                clip = QPainterPath()
+                clip.addRoundedRect(target, 4, 4)
+                p.save()
+                p.setClipPath(clip)
+                p.drawPixmap(target, pix, QRectF(pix.rect()))
+                p.restore()
+
+        # Drop marker: the moved photos will be inserted before this one
+        if self._state == "drop":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(qcolor(c.SUCCESS))
+            p.drawRoundedRect(QRectF(-1, 6, 4, self.TILE_H - 12), 2, 2)
+
+        # Selection badge
+        if self._selected:
+            badge = QRectF(self.width() - 32, 10, 22, 22)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(qcolor(c.PRIMARY))
+            p.drawEllipse(badge)
+            p.drawPixmap(badge.adjusted(5, 5, -5, -5).toRect(), icons.pixmap("check", "#FFFFFF", 12, 3.5))
+
+        # File name
+        font = ui_font(12)
+        p.setFont(font)
+        p.setPen(qcolor(c.TEXT_MUTED))
+        name = QFontMetrics(font).elidedText(self.photo.filename, Qt.TextElideMode.ElideMiddle, self.width() - 4)
+        p.drawText(QRect(2, self.TILE_H + 6, self.width() - 4, 18),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
+        p.end()
+
+    # --- actions ------------------------------------------------------------
 
     def _show_full_image(self) -> None:
-        """Open full-size photo in modal"""
-        dialog = ImageViewerDialog(self.photo, self.window())
-        dialog.exec_()
+        if self.on_view:
+            self.on_view(self.index)
 
     def _rotate(self) -> None:
-        """Rotate the photo"""
         self.photo.rotate()
-        self._load_image()
+        self.refresh_image()
         self.on_rotate(self.index)
 
     def _delete(self) -> None:
-        """Delete the photo"""
         self.on_delete(self.index)
 
+    # --- events -------------------------------------------------------------
+
     def enterEvent(self, event) -> None:
-        """Hover effect on enter"""
         super().enterEvent(event)
-        shadow = self.graphicsEffect()
-        if shadow:
-            shadow.setBlurRadius(30)
-            shadow.setColor(QColor(99, 102, 241, 100))
+        self._hover = True
+        if self.actions is not None and not (self.mover is not None and self.mover.active):
+            self.actions.attach(self)
+        self.update()
 
     def leaveEvent(self, event) -> None:
-        """Hover effect on leave"""
         super().leaveEvent(event)
-        shadow = self.graphicsEffect()
-        if shadow:
-            shadow.setBlurRadius(20)
-            shadow.setColor(QColor(0, 0, 0, 50))
+        self._hover = False
+        if self.actions is not None:
+            self.actions.detach(self)
+        self.update()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            # The clicks of the double-click toggled the selection: undo them
+            if self.selection is not None and self.selection.is_selected(self.index) != self._selected_before:
+                self.selection.toggle(self.index)
+            self._press_pos = None
+            self._show_full_image()
 
     def mousePressEvent(self, event) -> None:
-        """Handle selection on click and prepare a possible drag."""
-        if event.button() == Qt.LeftButton:
-            self._drag_start_pos = event.pos()
-            self._dragged = False
-            self._suppress_release_click = False
-            self.setCursor(Qt.ClosedHandCursor)  # Show grabbing cursor
-
-            if self.selection is not None:
-                if event.modifiers() & Qt.ControlModifier:
-                    # Ctrl+click toggles this card in/out of the selection
-                    self.selection.toggle(self.index)
-                    self._suppress_release_click = True
-                elif not self.selection.is_selected(self.index):
-                    # Clicking an unselected card selects just it
-                    self.selection.set_selection({self.index})
-                    self._suppress_release_click = True
-                # else: clicking an already-selected card keeps the group
-                #       (so a drag can move the whole selection)
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:
-        """Reset cursor on release; collapse selection on a plain click."""
-        self.setCursor(Qt.OpenHandCursor)
-        if (event.button() == Qt.LeftButton and not self._dragged
-                and not self._suppress_release_click
-                and self.selection is not None):
-            # Plain click on an already-selected card -> select only it
-            self.selection.set_selection({self.index})
-        self._drag_start_pos = None
-        super().mouseReleaseEvent(event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        self._press_pos = event.position().toPoint()
+        self._dragging = False
+        self._handled_on_press = False
+        if self.selection is not None and event.modifiers() & Qt.KeyboardModifier.ShiftModifier \
+                and self.selection.count():
+            # Shift+click: select the range from the first selected photo
+            anchor = self.selection.selected()[0]
+            lo, hi = sorted((anchor, self.index))
+            self.selection.set_selection(set(self.selection.selected()) | set(range(lo, hi + 1)))
+            self._handled_on_press = True
+        event.accept()
 
     def mouseMoveEvent(self, event) -> None:
-        """Handle drag if moved enough distance"""
-        if not (event.buttons() & Qt.LeftButton):
+        if not (event.buttons() & Qt.MouseButton.LeftButton) or self._press_pos is None:
             return
-        if self._drag_start_pos is None:
+        gpos = event.globalPosition().toPoint()
+        if self._dragging:
+            self.mover.move_to(gpos)
             return
-
-        # Check if moved enough to start drag
-        distance = (event.pos() - self._drag_start_pos).manhattanLength()
-        if distance < QApplication.startDragDistance():
+        if (event.position().toPoint() - self._press_pos).manhattanLength() < QApplication.startDragDistance():
             return
-
-        self._dragged = True
-
-        # Determine which photos are being dragged. If this card is part of a
-        # multi-selection, drag the whole group; otherwise drag just this card.
-        if (self.selection is not None and self.selection.is_selected(self.index)
-                and self.selection.count() > 1):
-            indices = self.selection.selected()
-        else:
-            if self.selection is not None:
-                self.selection.set_selection({self.index})
-            indices = [self.index]
-
-        # Start drag operation
-        drag = QDrag(self)
-        mime_data = QMimeData()
-        mime_data.setText(",".join(str(i) for i in indices))
-        drag.setMimeData(mime_data)
-
-        # Create drag pixmap (thumbnail of the card)
-        pixmap = self.grab()
-        scaled_pixmap = pixmap.scaled(120, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-
-        # If dragging multiple photos, stamp a count badge on the pixmap
-        if len(indices) > 1:
-            scaled_pixmap = self._add_count_badge(scaled_pixmap, len(indices))
-
-        drag.setPixmap(scaled_pixmap)
-        drag.setHotSpot(QPoint(scaled_pixmap.width() // 2, scaled_pixmap.height() // 2))
-
-        # Make card semi-transparent during drag
-        self.setStyleSheet(f"""
-            QFrame#photoCard {{
-                background: {Colors.BG_CARD};
-                border-radius: 14px;
-                border: 2px dashed {Colors.PRIMARY};
-                opacity: 0.5;
-            }}
-        """)
-
-        # Notify drag manager that drag started
-        DragManager.instance().start_drag()
-
-        drag.exec_(Qt.MoveAction)
-
-        # Notify drag manager that drag ended
-        DragManager.instance().end_drag()
-
-        # Check if the widget was deleted during drag (happens when photo is moved)
-        # This prevents RuntimeError: wrapped C/C++ object has been deleted
-        if sip.isdeleted(self):
+        if self.mover is None or self.on_move is None:
             return
+        self._dragging = True
+        if self.actions is not None:
+            self.actions.detach(self)
+        cards = [self]
+        if self.selection is not None and self.selection.is_selected(self.index) and self.cards_provider:
+            cards = [c for c in self.cards_provider() if self.selection.is_selected(c.index)]
+        self.mover.start(cards, self._ghost_pixmap(len(cards)), gpos)
 
-        # Restore style and cursor after drag
-        self.setCursor(Qt.OpenHandCursor)
-        self.setStyleSheet(self._card_stylesheet())
-        self._drag_start_pos = None
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._dragging:
+            self._dragging = False
+            self._press_pos = None
+            self.mover.finish()
+            return
+        if self._press_pos is not None and not self._handled_on_press and self.selection is not None:
+            # A plain click (no drag) adds or removes the photo from the selection
+            now = time.monotonic()
+            if now - self._last_toggle > QApplication.doubleClickInterval() / 1000:
+                self._selected_before = self.selection.is_selected(self.index)
+            self._last_toggle = now
+            self.selection.toggle(self.index)
+        self._press_pos = None
 
-    @staticmethod
-    def _parse_indices(text: str) -> List[int]:
-        """Parse a comma-separated list of photo indices from mime text."""
-        if not text:
-            return []
-        result = []
-        for part in text.split(","):
-            part = part.strip()
-            if part.isdigit():
-                result.append(int(part))
+    def _ghost_pixmap(self, count: int) -> QPixmap:
+        """Small picture of the card following the pointer (with a count badge)."""
+        grab = self.grab(QRect(0, 0, self.width(), self.TILE_H))
+        thumb = grab.scaled(
+            int(110 * grab.devicePixelRatio()), int(100 * grab.devicePixelRatio()),
+            Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
+        thumb.setDevicePixelRatio(grab.devicePixelRatio())
+        if count <= 1:
+            return thumb
+        dpr = thumb.devicePixelRatio()
+        w, h = thumb.width() / dpr, thumb.height() / dpr
+        result = QPixmap(int((w + 10) * dpr), int((h + 10) * dpr))
+        result.setDevicePixelRatio(dpr)
+        result.fill(Qt.GlobalColor.transparent)
+        p = QPainter(result)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setOpacity(0.5)
+        p.drawPixmap(QPoint(8, 8), thumb)  # a second card behind: "several photos"
+        p.setOpacity(1.0)
+        p.drawPixmap(QPoint(0, 0), thumb)
+        d = 26
+        rect = QRect(int(w) - d + 6, 0, d, d)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(Colors.PRIMARY))
+        p.drawEllipse(rect)
+        p.setPen(QColor("white"))
+        p.setFont(ui_font(13, QFont.Weight.Bold))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(count))
+        p.end()
         return result
-
-    def dragEnterEvent(self, event) -> None:
-        """Accept drag if it contains photo indices (and we're not a source)."""
-        if event.mimeData().hasText():
-            sources = self._parse_indices(event.mimeData().text())
-            if sources and self.index not in sources:
-                event.acceptProposedAction()
-                # Visual feedback - highlight drop target
-                self.setStyleSheet(self._card_stylesheet(drop_target=True))
-                return
-        event.ignore()
-
-    def dragLeaveEvent(self, event) -> None:
-        """Reset style when drag leaves"""
-        self.setStyleSheet(self._card_stylesheet())
-
-    def dropEvent(self, event) -> None:
-        """Handle drop - move one or several photos"""
-        if event.mimeData().hasText():
-            sources = self._parse_indices(event.mimeData().text())
-            if sources and self.index not in sources and self.on_move:
-                self.on_move(sources, self.index)
-            event.acceptProposedAction()
-
-        # Reset style
-        self.setStyleSheet(self._card_stylesheet())

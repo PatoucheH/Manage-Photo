@@ -4,16 +4,27 @@ Application desktop cross-platform pour organiser vos photos et les exporter ver
 
 ## Fonctionnalités
 
-- **Sélection de photos** : Choisissez un dossier complet ou sélectionnez des fichiers individuels
-- **Mise en page flexible** : 4, 6 ou 9 photos par page
-- **Prévisualisation** : Visualisez vos pages avant l'export
-- **Rotation des photos** : Pivotez chaque photo de 90° directement dans l'aperçu
-- **Export Word** : Générez un document .docx professionnel prêt à imprimer
+- **Ajout de photos** : bouton Dossier / Fichiers, ou glisser-déposer depuis l'explorateur
+- **Mise en page** : 4, 6 ou 9 photos par page, avec l'aperçu regroupé par page A4
+- **Réorganisation** : glisser-déposer, sélection multiple (Ctrl/Maj + clic, ou rectangle)
+- **Rotation** : par photo, sur la sélection ou dans la visionneuse ; l'orientation des photos de téléphone (EXIF) est appliquée automatiquement
+- **Thème sombre ou clair**, interface FR / EN ; les réglages sont mémorisés
+- **Export Word** : document .docx A4 prêt à imprimer (export parallélisé)
+
+### Raccourcis
+
+| Touche | Action |
+|---|---|
+| Suppr | Retirer la sélection |
+| R | Pivoter la sélection |
+| Ctrl+A / Échap | Tout sélectionner / désélectionner |
+| Ctrl+O | Ajouter des fichiers |
+| Ctrl+E | Exporter en Word |
+| Double-clic | Ouvrir la visionneuse (← → pour naviguer) |
 
 ## Formats supportés
 
-- JPG / JPEG
-- PNG
+JPG / JPEG, PNG, WEBP, BMP, TIFF
 
 ---
 
@@ -34,7 +45,7 @@ Application desktop cross-platform pour organiser vos photos et les exporter ver
 
 ### Prérequis pour le build
 
-- Python 3.8 ou supérieur installé sur la machine de build
+- Python 3.10 ou supérieur installé sur la machine de build
 - Connexion internet (pour télécharger les dépendances)
 
 ### Windows - Créer le .exe
@@ -105,15 +116,19 @@ Choisissez le nombre de photos par page :
 ## Structure du projet
 
 ```
-Manage-photo/
-├── photo_manager.py      # Application principale (code source)
-├── requirements.txt      # Dépendances Python
-├── README.md             # Ce fichier
-├── build_windows.bat     # Script pour créer l'exécutable Windows
-├── build_macos.sh        # Script pour créer l'application macOS
-├── PhotoManager.spec     # Configuration PyInstaller
-├── run_windows.bat       # Lancer avec Python (développement)
-└── run_macos.sh          # Lancer avec Python (développement)
+Manage-Photo/
+├── photo_manager.py          # Point d'entrée
+├── requirements.txt          # Dépendances (PySide6 / Qt 6, python-docx, Pillow)
+├── src/
+│   ├── config.py             # Constantes (formats, mise en page Word)
+│   ├── i18n.py               # Traductions FR / EN
+│   ├── models/photo.py       # Photo + chargement d'image rapide
+│   ├── export/word_exporter.py  # Génération du .docx (parallélisée)
+│   └── ui/                   # Fenêtre, cartes photo, visionneuse, styles, ombres
+├── build_windows.bat         # Créer l'exécutable Windows
+├── build_macos.sh            # Créer l'application macOS (macOS 12+)
+├── run_windows.bat           # Lancer avec Python (développement)
+└── run_macos.sh              # Lancer avec Python (développement)
 ```
 
 ---
@@ -159,12 +174,6 @@ python photo_manager.py
 
 - Clic droit → "Ouvrir" pour contourner Gatekeeper la première fois
 - Ou : Préférences Système → Sécurité → "Ouvrir quand même"
-
-### Erreur "tkinter not found" (build macOS)
-
-```bash
-brew install python-tk
-```
 
 ---
 

@@ -1,24 +1,20 @@
 #!/usr/bin/env python3
 """
 Photo Manager - Photo management application for generating Word documents
-Compatible with Windows and macOS (PyQt5)
+Compatible with Windows and macOS (Qt 6 / PySide6)
 """
 
 import sys
 import subprocess
 
 
+
 def ensure_dependencies():
     """Install missing dependencies automatically (development mode only)."""
-    required = ['PyQt5', 'python-docx', 'Pillow']
+    required = {'PySide6-Essentials': 'PySide6', 'python-docx': 'docx', 'Pillow': 'PIL'}
     missing = []
 
-    for package in required:
-        module_name = package.replace('-', '_')
-        if module_name == 'python_docx':
-            module_name = 'docx'
-        elif module_name == 'Pillow':
-            module_name = 'PIL'
+    for package, module_name in required.items():
         try:
             __import__(module_name)
         except ImportError:
@@ -36,7 +32,7 @@ def ensure_dependencies():
 if not getattr(sys, 'frozen', False):
     ensure_dependencies()
 
-from PyQt5.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 
 from src.ui import PhotoManagerApp
 
@@ -46,7 +42,7 @@ def main():
     app.setStyle('Fusion')
     window = PhotoManagerApp()
     window.show()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":

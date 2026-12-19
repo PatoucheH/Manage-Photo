@@ -2,27 +2,39 @@
 
 import io
 import math
-from typing import List, Callable, Optional
+import os
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import List, Optional, Tuple
 
 from PIL import Image
-from PyQt5.QtCore import QThread, pyqtSignal
+from PySide6.QtCore import QThread, Signal
 from docx import Document
-from docx.shared import Mm
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Mm
 
 from ..models import PhotoItem
+from ..models.photo import image_size, load_resized
 from ..config import WordExportConfig
+
+# Photos are decoded/resized in parallel (Pillow releases the GIL while doing so)
+MAX_WORKERS = max(1, min(8, (os.cpu_count() or 2)))
+
 
 class WordExporter(QThread):
     """Thread for Word export"""
 
-    progress = pyqtSignal(int)
-    finished = pyqtSignal(str)
-    error = pyqtSignal(str)
+    progress = Signal(int)
+    completed = Signal(str)
+    error = Signal(str)
+
 
     def __init__(self, photos: List[PhotoItem], path: str, photos_per_page: int, image_size: str = 'full'):
         super().__init__()
-        self.photos = photos
+        # Snapshot (path, rotation) so later UI edits can't affect a running export
+        self.photos = [PhotoItem(p.path, p.rotation) for p in photos]
         self.path = path
         self.ppp = photos_per_page
         self.image_size = image_size  # 'half', 'three_quarter', or 'full'
@@ -32,9 +44,33 @@ class WordExporter(QThread):
         """Execute the export"""
         try:
             self._generate_word()
-            self.finished.emit(self.path)
+            self.completed.emit(self.path)
+        except PermissionError:
+            self.error.emit("file_locked")
         except Exception as e:
             self.error.emit(str(e))
+
+    @staticmethod
+    def _process(photo: PhotoItem, cell_w_px: int) -> Tuple[Optional[Tuple[int, int]], Optional[Image.Image]]:
+        """Runs on a worker: (size fitted to the cell width, resized image)."""
+        try:
+            img_w, img_h = image_size(photo.path, photo.rotation)  # header only
+        except Exception as e:
+            print(f"Error reading photo {photo.path}: {e}")
+            return None, None
+        size = (cell_w_px, max(1, int(cell_w_px / (img_w / img_h))))
+        try:
+            return size, load_resized(photo.path, photo.rotation, *size)
+        except Exception as e:
+            print(f"Error placing photo {photo.path}: {e}")
+            return size, None
+
+    @staticmethod
+    def _encode(composite: Image.Image, quality: int) -> io.BytesIO:
+        buf = io.BytesIO()
+        composite.save(buf, format='JPEG', quality=quality)
+        buf.seek(0)
+        return buf
 
     def _generate_word(self) -> None:
         """Generate the Word document"""
@@ -52,17 +88,13 @@ class WordExporter(QThread):
 
         # Available area (A4 = 210x297mm)
         available_w_mm = 210
-        available_h_mm = 297
 
         # Gap between photos (FIXED, same horizontal and vertical)
         gap_mm = self.config.GAP_MM
 
-        # Calculate cell width (fixed)
+        # Cell width, then size factor applied to cells only (not to gaps)
         cell_w_mm = (available_w_mm - gap_mm * (cols - 1)) / cols
-
-        # Apply size factor to cells only (not to gaps)
-        size_factor = self.config.IMAGE_SIZES.get(self.image_size, 1.0)
-        cell_w_mm = cell_w_mm * size_factor
+        cell_w_mm *= self.config.IMAGE_SIZES.get(self.image_size, 1.0)
 
         # Convert mm to pixels
         mm_to_px = self.config.DPI / 25.4
@@ -71,137 +103,71 @@ class WordExporter(QThread):
 
         total = len(self.photos)
         num_pages = math.ceil(total / self.ppp)
+        pages = [self.photos[i * self.ppp:(i + 1) * self.ppp] for i in range(num_pages)]
 
-        for page_idx in range(num_pages):
-            start = page_idx * self.ppp
-            end = min(start + self.ppp, total)
-            page_photos = self.photos[start:end]
+        prefetch = 2  # pages decoded ahead of the one being assembled
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+            def submit(page: List[PhotoItem]) -> List[Future]:
+                return [pool.submit(self._process, photo, cell_w_px) for photo in page]
 
-            # Calculate row heights based on tallest photo in each row
-            row_heights_px = []
-            for row_idx in range(rows):
-                row_start = row_idx * cols
-                row_end = min(row_start + cols, len(page_photos))
-                row_photos = page_photos[row_start:row_end]
+            pending = [submit(pages[i]) for i in range(min(prefetch, num_pages))]
+            encoded = []  # (Future[jpeg bytes], width_mm, height_mm) in page order
+            done = 0
+            for page_idx in range(num_pages):
+                jobs = pending.pop(0)
+                if page_idx + prefetch < num_pages:
+                    pending.append(submit(pages[page_idx + prefetch]))
 
-                if not row_photos:
+                results = []
+                for future in jobs:
+                    results.append(future.result())
+                    done += 1
+                    self.progress.emit(int(done / total * 99))
+
+                # Row height = tallest photo in the row
+                row_heights_px = []
+                for row_idx in range(rows):
+                    row = results[row_idx * cols:(row_idx + 1) * cols]
+                    if row:
+                        row_heights_px.append(max((s[1] for s, _ in row if s), default=0))
+
+                composite_h_px = sum(row_heights_px) + gap_px * (len(row_heights_px) - 1)
+                if composite_h_px <= 0:  # no readable photo on this page
                     continue
+                composite_w_px = cols * cell_w_px + (cols - 1) * gap_px
 
-                # Find tallest photo in this row
-                max_h_px = 0
-                for photo in row_photos:
-                    try:
-                        with Image.open(photo.path) as img:
-                            img_w, img_h = img.size
-                            img_ratio = img_w / img_h
-                            new_w = cell_w_px
-                            new_h = int(new_w / img_ratio)
-                            max_h_px = max(max_h_px, new_h)
-                    except Exception as e:
-                        print(f"Error reading photo {photo.path}: {e}")
+                # Create composite image (white background)
+                composite = Image.new('RGB', (composite_w_px, composite_h_px), (255, 255, 255))
+                y_pos = 0
+                for row_idx, row_h_px in enumerate(row_heights_px):
+                    for col_idx, (_, img) in enumerate(results[row_idx * cols:(row_idx + 1) * cols]):
+                        if img is not None:
+                            x = col_idx * (cell_w_px + gap_px)
+                            # Center vertically in the row
+                            composite.paste(img, (x, y_pos + (row_h_px - img.height) // 2))
+                    y_pos += row_h_px + gap_px
 
-                row_heights_px.append(max_h_px)
+                # JPEG encoding also runs on the pool, while the next page is assembled
+                encoded.append((pool.submit(self._encode, composite, self.config.JPEG_QUALITY),
+                                composite_w_px / mm_to_px, composite_h_px / mm_to_px))
 
-            # Total composite height
-            composite_h_px = sum(row_heights_px) + gap_px * (len(row_heights_px) - 1)
-            composite_w_px = cols * cell_w_px + (cols - 1) * gap_px
-
-            # Create composite image (white background)
-            composite = Image.new('RGB', (composite_w_px, composite_h_px), (255, 255, 255))
-
-            y_pos = 0
-            for row_idx in range(rows):
-                row_start = row_idx * cols
-                row_end = min(row_start + cols, len(page_photos))
-                row_photos = page_photos[row_start:row_end]
-
-                if not row_photos:
-                    continue
-
-                row_h_px = row_heights_px[row_idx]
-
-                for col_idx in range(len(row_photos)):
-                    photo = row_photos[col_idx]
-                    x = col_idx * (cell_w_px + gap_px)
-
-                    # Place photo
-                    self._place_photo(composite, photo, x, y_pos, cell_w_px, row_h_px)
-
-                    # Update progress
-                    self.progress.emit(int((start + row_start + col_idx + 1) / total * 100))
-
-                y_pos += row_h_px + gap_px
-
-            # Insert composite image into document, centered on its own page
-            self._insert_composite(doc, composite, composite_w_px / mm_to_px, composite_h_px / mm_to_px, page_idx > 0)
+            # Insert each composite into the document, centered on its own page
+            for n, (future, width_mm, height_mm) in enumerate(encoded):
+                self._insert_composite(doc, future.result(), width_mm, height_mm, n > 0)
 
         doc.save(self.path)
-
-    def _place_photo(
-        self,
-        composite: Image.Image,
-        photo: PhotoItem,
-        x: int,
-        y: int,
-        cell_w: int,
-        cell_h: int
-    ) -> None:
-        """Place a photo in the composite image (FIT width, height auto, centered vertically)"""
-        try:
-            with Image.open(photo.path) as img:
-                # Apply rotation
-                if photo.rotation:
-                    img = img.rotate(-photo.rotation, expand=True)
-
-                # Convert to RGB
-                if img.mode != 'RGB':
-                    if img.mode in ('RGBA', 'LA', 'P'):
-                        bg = Image.new('RGB', img.size, (255, 255, 255))
-                        if img.mode == 'P':
-                            img = img.convert('RGBA')
-                        if 'A' in img.getbands():
-                            bg.paste(img, mask=img.split()[-1])
-                        else:
-                            bg.paste(img)
-                        img = bg
-                    else:
-                        img = img.convert('RGB')
-
-                # FIT width, height auto
-                img_w, img_h = img.size
-                img_ratio = img_w / img_h
-                new_w = cell_w
-                new_h = int(new_w / img_ratio)
-
-                # Resize
-                resample = Image.LANCZOS if hasattr(Image, 'LANCZOS') else Image.ANTIALIAS
-                img_resized = img.resize((new_w, new_h), resample)
-
-                # Center vertically in cell
-                paste_x = x
-                paste_y = y + (cell_h - new_h) // 2
-
-                composite.paste(img_resized, (paste_x, paste_y))
-
-        except Exception as e:
-            print(f"Error placing photo {photo.path}: {e}")
+        self.progress.emit(100)
 
     def _insert_composite(
         self,
         doc: Document,
-        composite: Image.Image,
+        composite: io.BytesIO,
         width_mm: float,
         height_mm: float,
         new_page: bool = False
     ) -> None:
-        """Insert the composite image into the document using a centered table"""
-        from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
-        from docx.oxml.ns import qn
-        from docx.oxml import OxmlElement
-
-        buf = io.BytesIO()
-        composite.save(buf, format='JPEG', quality=self.config.JPEG_QUALITY)
-        buf.seek(0)
+        """Insert the (JPEG-encoded) composite into the document using a centered table"""
+        buf = composite
 
         if new_page:
             doc.add_page_break()

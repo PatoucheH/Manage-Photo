@@ -24,7 +24,7 @@ call build_env\Scripts\activate.bat
 echo.
 echo [2/4] Installation des dépendances...
 pip install --upgrade pip
-pip install pyinstaller PyQt5 python-docx Pillow
+pip install -r requirements.txt pyinstaller
 
 echo.
 echo Nettoyage des anciens builds...
@@ -38,6 +38,7 @@ echo.
 
 pyinstaller --noconfirm --clean --onefile --windowed ^
     --name "PhotoManager" ^
+    --hidden-import "PySide6.QtSvg" ^
     --hidden-import "docx" ^
     --hidden-import "docx.parts.image" ^
     --hidden-import "lxml.etree" ^

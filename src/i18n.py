@@ -14,171 +14,60 @@ class Translations:
     """Translation strings for all supported languages"""
 
     _strings: Dict[str, Dict[str, str]] = {
-        # App title and subtitle
-        "app_title": {
-            "en": "Photo Manager",
-            "fr": "Photo Manager"
-        },
-        "app_subtitle": {
-            "en": "Export your photos to Word",
-            "fr": "Exportez vos photos en Word"
-        },
-
-        # Sidebar sections
-        "add_photos": {
-            "en": "ADD PHOTOS",
-            "fr": "AJOUTER DES PHOTOS"
-        },
-        "folder": {
-            "en": "Folder",
-            "fr": "Dossier"
-        },
-        "files": {
-            "en": "Files",
-            "fr": "Fichiers"
-        },
-        "photos": {
-            "en": "photos",
-            "fr": "photos"
-        },
-        "photos_per_page": {
-            "en": "PHOTOS PER PAGE",
-            "fr": "PHOTOS PAR PAGE"
-        },
-        "photos_layout_4": {
-            "en": "4 photos (2x2)",
-            "fr": "4 photos (2x2)"
-        },
-        "photos_layout_6": {
-            "en": "6 photos (2x3)",
-            "fr": "6 photos (2x3)"
-        },
-        "photos_layout_9": {
-            "en": "9 photos (3x3)",
-            "fr": "9 photos (3x3)"
-        },
-        "image_size": {
-            "en": "IMAGE SIZE",
-            "fr": "TAILLE DE L'IMAGE"
-        },
-        "size_half_page": {
-            "en": "Half page (50%)",
-            "fr": "Demi page (50%)"
-        },
-        "size_three_quarter_page": {
-            "en": "3/4 page (75%)",
-            "fr": "3/4 de page (75%)"
-        },
-        "size_full_page": {
-            "en": "Full page (95%)",
-            "fr": "Page complète (95%)"
-        },
-        "export_word": {
-            "en": "EXPORT TO WORD",
-            "fr": "EXPORTER EN WORD"
-        },
-        "clear_all": {
-            "en": "Clear all",
-            "fr": "Tout effacer"
-        },
-        "supported_formats": {
-            "en": "JPG, JPEG, PNG",
-            "fr": "JPG, JPEG, PNG"
-        },
-
-        # Content area
-        "preview": {
-            "en": "Preview",
-            "fr": "Apercu"
-        },
-
-        # Dialogs
-        "select_folder": {
-            "en": "Select a folder",
-            "fr": "Selectionner un dossier"
-        },
-        "select_photos": {
-            "en": "Select photos",
-            "fr": "Selectionner des photos"
-        },
-        "confirm": {
-            "en": "Confirm",
-            "fr": "Confirmer"
-        },
-        "confirm_clear": {
-            "en": "Do you really want to clear all photos?",
-            "fr": "Voulez-vous vraiment effacer toutes les photos ?"
-        },
-        "warning": {
-            "en": "Warning",
-            "fr": "Attention"
-        },
-        "no_photos": {
-            "en": "No photos to export.",
-            "fr": "Aucune photo a exporter."
-        },
-        "save_document": {
-            "en": "Save document",
-            "fr": "Enregistrer le document"
-        },
-        "word_document": {
-            "en": "Word Document (*.docx)",
-            "fr": "Document Word (*.docx)"
-        },
-        "generating_word": {
-            "en": "Generating Word document...",
-            "fr": "Generation du document Word..."
-        },
-        "export_success": {
-            "en": "Export successful",
-            "fr": "Export reussi"
-        },
-        "export_success_msg": {
-            "en": "Document exported successfully:",
-            "fr": "Le document a ete exporte avec succes:"
-        },
-        "export_error": {
-            "en": "Export error",
-            "fr": "Erreur d'export"
-        },
-        "close": {
-            "en": "Close",
-            "fr": "Fermer"
-        },
-        "press_esc": {
-            "en": "Press Esc to close",
-            "fr": "Appuyez sur Echap pour fermer"
-        },
-        "loading_error": {
-            "en": "Loading error",
-            "fr": "Erreur de chargement"
-        },
-        "error": {
-            "en": "Error",
-            "fr": "Erreur"
-        },
-        "view": {
-            "en": "View",
-            "fr": "Voir"
-        },
-        "load_more": {
-            "en": "Load more",
-            "fr": "Charger plus"
-        },
-
-        # Language
-        "language": {
-            "en": "LANGUAGE",
-            "fr": "LANGUE"
-        },
-        "english": {
-            "en": "English",
-            "fr": "Anglais"
-        },
-        "french": {
-            "en": "French",
-            "fr": "Francais"
-        }
+        'app_title': {'en': 'Photo Manager', 'fr': 'Photo Manager'},
+        'app_subtitle': {'en': 'Export your photos to Word', 'fr': 'Exportez vos photos en Word'},
+        'add_photos': {'en': 'Add photos', 'fr': 'Ajouter des photos'},
+        'drop_hint': {'en': 'Drop photos or a folder here', 'fr': 'Glissez vos photos ou un dossier ici'},
+        'folder': {'en': 'Folder', 'fr': 'Dossier'},
+        'files': {'en': 'Files', 'fr': 'Fichiers'},
+        'photos_per_page': {'en': 'Photos per page', 'fr': 'Photos par page'},
+        'image_size': {'en': 'Photo size', 'fr': 'Taille des photos'},
+        'size_half': {'en': '½ page', 'fr': '½ page'},
+        'size_three_quarter': {'en': '¾ page', 'fr': '¾ page'},
+        'size_full': {'en': 'Full', 'fr': 'Pleine'},
+        'size_half_tip': {'en': 'Photos at 50% of their cell', 'fr': 'Photos à 50 % de leur case'},
+        'size_three_quarter_tip': {'en': 'Photos at 75% of their cell', 'fr': 'Photos à 75 % de leur case'},
+        'size_full_tip': {'en': 'Photos at 90% of their cell', 'fr': 'Photos à 90 % de leur case'},
+        'summary_photos': {'en': '{n} photos', 'fr': '{n} photos'},
+        'summary_photo': {'en': '1 photo', 'fr': '1 photo'},
+        'summary_pages': {'en': '{n} A4 pages', 'fr': '{n} pages A4'},
+        'summary_page': {'en': '1 A4 page', 'fr': '1 page A4'},
+        'export_word': {'en': 'Export to Word', 'fr': 'Exporter en Word'},
+        'clear_all': {'en': 'Clear all', 'fr': 'Tout effacer'},
+        'supported_formats': {'en': 'JPG, PNG, WEBP, BMP, TIFF', 'fr': 'JPG, PNG, WEBP, BMP, TIFF'},
+        'theme_dark': {'en': 'Dark theme', 'fr': 'Thème sombre'},
+        'theme_light': {'en': 'Light theme', 'fr': 'Thème clair'},
+        'preview': {'en': 'Preview', 'fr': 'Aperçu'},
+        'preview_hint': {'en': 'click to select · drag to move', 'fr': 'cliquez pour sélectionner · glissez pour déplacer'},
+    'clear_selection': {'en': 'Clear selection', 'fr': 'Tout désélectionner'},
+        'shown_of': {'en': '{shown} of {total} shown', 'fr': '{shown} sur {total} affichées'},
+        'page_label': {'en': 'Page {n}', 'fr': 'Page {n}'},
+        'selected_one': {'en': '1 selected', 'fr': '1 sélectionnée'},
+        'selected_many': {'en': '{n} selected', 'fr': '{n} sélectionnées'},
+        'rotate': {'en': 'Rotate', 'fr': 'Pivoter'},
+        'delete': {'en': 'Remove', 'fr': 'Retirer'},
+        'view': {'en': 'View', 'fr': 'Voir'},
+        'empty_title': {'en': 'No photos yet', 'fr': "Aucune photo pour l'instant"},
+        'empty_text': {'en': 'Add a folder or files, or drop your photos here.', 'fr': 'Ajoutez un dossier ou des fichiers, ou glissez vos photos ici.'},
+        'load_more': {'en': 'Load more', 'fr': 'Charger plus'},
+        'select_folder': {'en': 'Select a folder', 'fr': 'Sélectionner un dossier'},
+        'select_photos': {'en': 'Select photos', 'fr': 'Sélectionner des photos'},
+        'confirm': {'en': 'Confirm', 'fr': 'Confirmer'},
+        'confirm_clear': {'en': 'Do you really want to clear all photos?', 'fr': 'Voulez-vous vraiment effacer toutes les photos ?'},
+        'warning': {'en': 'Warning', 'fr': 'Attention'},
+        'no_photos': {'en': 'No photos to export.', 'fr': 'Aucune photo à exporter.'},
+        'save_document': {'en': 'Save document', 'fr': 'Enregistrer le document'},
+        'word_document': {'en': 'Word Document (*.docx)', 'fr': 'Document Word (*.docx)'},
+        'generating_word': {'en': 'Generating Word document...', 'fr': 'Génération du document Word...'},
+        'export_success': {'en': 'Export successful', 'fr': 'Export réussi'},
+        'export_success_msg': {'en': 'Document exported successfully:', 'fr': 'Le document a été exporté avec succès :'},
+        'export_error': {'en': 'Export error', 'fr': "Erreur d'export"},
+        'file_locked': {'en': "The file can't be written. It is probably open in Word: close it and try again.", 'fr': "Impossible d'écrire le fichier. Il est sans doute ouvert dans Word : fermez-le et réessayez."},
+        'open_file': {'en': 'Open', 'fr': 'Ouvrir'},
+        'close': {'en': 'Close', 'fr': 'Fermer'},
+        'press_esc': {'en': 'Esc to close · ← → to browse', 'fr': 'Échap pour fermer · ← → pour naviguer'},
+        'loading_error': {'en': 'Loading error', 'fr': 'Erreur de chargement'},
+        'error': {'en': 'Error', 'fr': 'Erreur'},
     }
 
     _current_language: Language = Language.FRENCH
@@ -234,6 +123,7 @@ class Translations:
 
 
 # Shortcut function
-def tr(key: str) -> str:
-    """Shortcut for Translations.get()"""
-    return Translations.get(key)
+def tr(key: str, **values) -> str:
+    """Shortcut for Translations.get(), with optional {placeholders}"""
+    text = Translations.get(key)
+    return text.format(**values) if values else text

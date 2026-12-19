@@ -3,7 +3,7 @@
 echo ""
 echo "========================================"
 echo "  Photo Manager - Build macOS"
-echo "  (PyQt5)"
+echo "  (PySide6)"
 echo "========================================"
 echo ""
 
@@ -26,7 +26,7 @@ source build_env/bin/activate
 echo ""
 echo "[2/4] Installation des dependances..."
 pip install --upgrade pip > /dev/null 2>&1
-pip install pyinstaller PyQt5 python-docx Pillow
+pip install -r requirements.txt pyinstaller
 
 echo ""
 echo "[3/4] Generation de l application macOS..."
@@ -35,10 +35,11 @@ echo ""
 
 pyinstaller --noconfirm --onefile --windowed \
     --name "PhotoManager" \
-    --hidden-import "PyQt5" \
-    --hidden-import "PyQt5.QtWidgets" \
-    --hidden-import "PyQt5.QtCore" \
-    --hidden-import "PyQt5.QtGui" \
+    --hidden-import "PySide6" \
+    --hidden-import "PySide6.QtWidgets" \
+    --hidden-import "PySide6.QtCore" \
+    --hidden-import "PySide6.QtGui" \
+    --hidden-import "PySide6.QtSvg" \
     --hidden-import "docx" \
     --hidden-import "docx.parts.image" \
     --hidden-import "lxml.etree" \
@@ -53,6 +54,8 @@ pyinstaller --noconfirm --onefile --windowed \
     --hidden-import "src.ui.dialogs" \
     --hidden-import "src.ui.widgets" \
     --hidden-import "src.ui.styles" \
+    --hidden-import "src.ui.icons" \
+    --hidden-import "src.ui.thumbnails" \
     --hidden-import "src.export" \
     --hidden-import "src.export.word_exporter" \
     --osx-bundle-identifier "com.photomanager.app" \
@@ -102,7 +105,7 @@ if [ -f "dist/PhotoManager" ]; then
     <key>NSRequiresAquaSystemAppearance</key>
     <false/>
     <key>LSMinimumSystemVersion</key>
-    <string>10.13</string>
+    <string>12.0</string>
 </dict>
 </plist>
 EOF

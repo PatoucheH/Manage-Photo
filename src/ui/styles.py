@@ -1,409 +1,287 @@
-"""Styles and theme for the application"""
+"""Themes (dark "Graphite" and light) and the application style sheet.
+
+Every color lives in `Colors`, switched in place by `set_theme()`. The whole UI
+is styled by ONE style sheet (`Styles.app()`, by object name) plus a few
+custom-painted widgets that read `Colors` when they paint: switching theme is
+just "set the style sheet again and repaint".
+"""
 
 import sys
+
+from PySide6.QtGui import QColor, QPalette
 
 
 def get_system_font() -> str:
     """Get the appropriate system font for the current platform"""
-    if sys.platform == "darwin":  # macOS
-        # Use .AppleSystemUIFont which is always available on macOS
+    if sys.platform == "darwin":
         return ".AppleSystemUIFont"
-    elif sys.platform == "win32":  # Windows
+    if sys.platform == "win32":
         return "Segoe UI"
-    else:  # Linux and others
-        return "Sans"
+    return "Sans"
 
 
-# Platform-specific font for use in QFont() calls
 SYSTEM_FONT = get_system_font()
+
+DARK = "dark"
+LIGHT = "light"
+
+_THEMES = {
+    DARK: {
+        "BG": "#101114",            # window / preview background
+        "SIDEBAR": "#16171B",
+        "SURFACE": "#1A1C20",       # photo tiles
+        "CONTROL": "#1E2025",       # secondary buttons
+        "CONTROL_HOVER": "#262931",
+        "CHIP": "#2A2D35",          # selected segment
+        "INSET": "#0E0F12",         # segmented control track
+        "BORDER": "#24262C",
+        "BORDER_STRONG": "#343741",
+        "TEXT": "#ECEDEF",
+        "TEXT_SECONDARY": "#B8BCC4",
+        "TEXT_MUTED": "#9BA1AB",
+        "PRIMARY": "#5B5FE8",
+        "PRIMARY_HOVER": "#4C50D6",
+        "PRIMARY_TEXT": "#C7CAFF",  # accent used as text
+        "PRIMARY_SOFT": "#23253A",
+        "DANGER": "#F28B82",
+        "DANGER_SOFT": "#3A2326",
+        "SUCCESS": "#3DD68C",
+        "OVERLAY": "#000000B3",
+        "ON_OVERLAY": "#FFFFFF",
+    },
+    LIGHT: {
+        "BG": "#F4F5F7",
+        "SIDEBAR": "#FFFFFF",
+        "SURFACE": "#FFFFFF",
+        "CONTROL": "#FFFFFF",
+        "CONTROL_HOVER": "#F0F1F5",
+        "CHIP": "#FFFFFF",
+        "INSET": "#ECEEF2",
+        "BORDER": "#E3E5EA",
+        "BORDER_STRONG": "#D0D3DA",
+        "TEXT": "#17181C",
+        "TEXT_SECONDARY": "#3F434B",
+        "TEXT_MUTED": "#5F6570",
+        "PRIMARY": "#4F53DE",
+        "PRIMARY_HOVER": "#4246C8",
+        "PRIMARY_TEXT": "#3D41C4",
+        "PRIMARY_SOFT": "#E8E9FD",
+        "DANGER": "#C62828",
+        "DANGER_SOFT": "#FDECEC",
+        "SUCCESS": "#1E9E62",
+        "OVERLAY": "#000000A6",
+        "ON_OVERLAY": "#FFFFFF",
+    },
+}
 
 
 class Colors:
-    """Modern color palette"""
-    # Primary colors
-    PRIMARY = "#6366f1"  # Indigo
-    PRIMARY_HOVER = "#4f46e5"
-    PRIMARY_LIGHT = "#e0e7ff"
+    """Current theme colors (class attributes, replaced by set_theme)."""
+    THEME = DARK
 
-    # Accent colors
-    SUCCESS = "#10b981"  # Emerald
-    SUCCESS_HOVER = "#059669"
-    DANGER = "#ef4444"  # Red
-    DANGER_HOVER = "#dc2626"
 
-    # Neutral colors
-    BG_DARK = "#1e1e2e"  # Dark background
-    BG_CARD = "#2a2a3e"  # Card background
-    BG_LIGHT = "#f8fafc"  # Light background
-    BG_HOVER = "#3a3a4e"  # Hover on dark background
+def set_theme(name: str) -> None:
+    name = name if name in _THEMES else DARK
+    Colors.THEME = name
+    for key, value in _THEMES[name].items():
+        setattr(Colors, key, value)
 
-    # Text colors
-    TEXT_PRIMARY = "#f1f5f9"
-    TEXT_SECONDARY = "#94a3b8"
-    TEXT_MUTED = "#64748b"
 
-    # Border colors
-    BORDER = "#3f3f5a"
-    BORDER_LIGHT = "#e2e8f0"
+set_theme(DARK)
+
+
+def qcolor(hex_color: str, alpha: int = None) -> QColor:
+    """QColor from '#RRGGBB' or '#RRGGBBAA' (CSS order)."""
+    h = hex_color.lstrip('#')
+    color = QColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    if len(h) == 8:
+        color.setAlpha(int(h[6:8], 16))
+    if alpha is not None:
+        color.setAlpha(alpha)
+    return color
+
+
+def _rgba(hex_color: str) -> str:
+    """'#RRGGBBAA' -> Qt style sheet rgba()."""
+    c = qcolor(hex_color)
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {c.alpha()})"
+
+
+def palette() -> QPalette:
+    """Fusion palette matching the theme (message boxes, menus, tooltips...)."""
+    c = Colors
+    p = QPalette()
+    for role, value in (
+        (QPalette.ColorRole.Window, c.SIDEBAR), (QPalette.ColorRole.WindowText, c.TEXT),
+        (QPalette.ColorRole.Base, c.BG), (QPalette.ColorRole.AlternateBase, c.SURFACE),
+        (QPalette.ColorRole.Text, c.TEXT), (QPalette.ColorRole.Button, c.CONTROL),
+        (QPalette.ColorRole.ButtonText, c.TEXT), (QPalette.ColorRole.ToolTipBase, c.SIDEBAR),
+        (QPalette.ColorRole.ToolTipText, c.TEXT), (QPalette.ColorRole.Highlight, c.PRIMARY),
+        (QPalette.ColorRole.HighlightedText, "#FFFFFF"), (QPalette.ColorRole.PlaceholderText, c.TEXT_MUTED),
+        (QPalette.ColorRole.Link, c.PRIMARY_TEXT),
+    ):
+        p.setColor(role, qcolor(value))
+    p.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, qcolor(c.TEXT_MUTED))
+    p.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, qcolor(c.TEXT_MUTED))
+    return p
 
 
 class Styles:
-    """QSS styles for the application"""
+    """QSS for the application"""
 
     @staticmethod
-    def get_main_stylesheet() -> str:
-        """Returns the main application stylesheet"""
+    def app() -> str:
+        c = Colors
         return f"""
-            /* === GLOBAL === */
-            QMainWindow {{
-                background-color: {Colors.BG_DARK};
-            }}
-
             QWidget {{
-                font-family: '{SYSTEM_FONT}', -apple-system, BlinkMacSystemFont, sans-serif;
+                font-family: '{SYSTEM_FONT}';
                 font-size: 13px;
-                color: {Colors.TEXT_PRIMARY};
+                color: {c.TEXT};
+            }}
+            QMainWindow, QWidget#central, QWidget#content, QWidget#gridContainer, QWidget#grid {{
+                background: {c.BG};
+            }}
+            QToolTip {{
+                background: {c.SIDEBAR}; color: {c.TEXT};
+                border: 1px solid {c.BORDER_STRONG}; padding: 6px 8px; border-radius: 6px;
             }}
 
-            /* === SCROLL BARS === */
-            QScrollBar:vertical {{
-                background: {Colors.BG_DARK};
-                width: 10px;
-                margin: 0;
-                border-radius: 5px;
-            }}
-
-            QScrollBar::handle:vertical {{
-                background: {Colors.BORDER};
-                min-height: 30px;
-                border-radius: 5px;
-            }}
-
-            QScrollBar::handle:vertical:hover {{
-                background: {Colors.TEXT_MUTED};
-            }}
-
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {{
-                height: 0;
-            }}
-
-            QScrollBar:horizontal {{
-                background: {Colors.BG_DARK};
-                height: 10px;
-                margin: 0;
-                border-radius: 5px;
-            }}
-
-            QScrollBar::handle:horizontal {{
-                background: {Colors.BORDER};
-                min-width: 30px;
-                border-radius: 5px;
-            }}
-
-            QScrollBar::handle:horizontal:hover {{
-                background: {Colors.TEXT_MUTED};
-            }}
-
-            QScrollBar::add-line:horizontal,
-            QScrollBar::sub-line:horizontal {{
-                width: 0;
-            }}
-
-            /* === LABELS === */
-            QLabel {{
-                color: {Colors.TEXT_PRIMARY};
-                background: transparent;
-            }}
-
-            /* === BUTTONS === */
-            QPushButton {{
-                background-color: {Colors.BG_CARD};
-                color: {Colors.TEXT_PRIMARY};
-                border: 1px solid {Colors.BORDER};
-                border-radius: 8px;
-                padding: 8px 16px;
-                font-weight: 500;
-            }}
-
-            QPushButton:hover {{
-                background-color: {Colors.BG_HOVER};
-                border-color: {Colors.PRIMARY};
-            }}
-
-            QPushButton:pressed {{
-                background-color: {Colors.PRIMARY};
-            }}
-
-            /* === RADIO BUTTONS === */
-            QRadioButton {{
-                color: {Colors.TEXT_PRIMARY};
-                spacing: 8px;
-                padding: 6px 0;
-            }}
-
-            QRadioButton::indicator {{
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
-                border: 2px solid {Colors.BORDER};
-                background: {Colors.BG_CARD};
-            }}
-
-            QRadioButton::indicator:hover {{
-                border-color: {Colors.PRIMARY};
-            }}
-
-            QRadioButton::indicator:checked {{
-                background: {Colors.PRIMARY};
-                border-color: {Colors.PRIMARY};
-            }}
-
-            /* === FRAMES === */
-            QFrame {{
-                background-color: transparent;
-                border: none;
-            }}
-
-            /* === SCROLL AREA === */
-            QScrollArea {{
-                background-color: {Colors.BG_DARK};
-                border: none;
-            }}
-
-            QScrollArea > QWidget > QWidget {{
-                background-color: {Colors.BG_DARK};
-            }}
-
-            /* === MESSAGE BOX === */
-            QMessageBox {{
-                background-color: {Colors.BG_CARD};
-            }}
-
-            QMessageBox QLabel {{
-                color: {Colors.TEXT_PRIMARY};
-            }}
-
-            /* === PROGRESS DIALOG === */
-            QProgressDialog {{
-                background-color: {Colors.BG_CARD};
-            }}
-
-            QProgressBar {{
-                border: none;
-                border-radius: 10px;
-                background: {Colors.BG_DARK};
-                min-height: 20px;
-                max-height: 20px;
-                text-align: center;
-            }}
-
-            QProgressBar::chunk {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {Colors.PRIMARY}, stop:1 {Colors.SUCCESS});
-                border-radius: 10px;
-            }}
-
-            /* === FILE DIALOG === */
-            QFileDialog {{
-                background-color: {Colors.BG_CARD};
-            }}
-        """
-
-    @staticmethod
-    def get_sidebar_style() -> str:
-        """Style for the sidebar"""
-        return f"""
+            /* ---------- sidebar ---------- */
             QFrame#sidebar {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 {Colors.BG_CARD}, stop:1 {Colors.BG_DARK});
-                border-radius: 16px;
-                border: 1px solid {Colors.BORDER};
-            }}
-        """
-
-    @staticmethod
-    def get_primary_button_style() -> str:
-        """Style for the primary button (export)"""
-        return f"""
-            QPushButton {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {Colors.SUCCESS}, stop:1 #059669);
-                color: white;
+                background: {c.SIDEBAR};
                 border: none;
-                border-radius: 10px;
-                padding: 14px 20px;
-                font-size: 16px;
-                font-weight: 600;
+                border-right: 1px solid {c.BORDER};
             }}
-            QPushButton:hover {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 {Colors.SUCCESS_HOVER}, stop:1 #047857);
+            QWidget#sidebarInner, QWidget#sidebarFooter {{ background: transparent; }}
+            QLabel#appTitle {{ font-size: 16px; font-weight: 700; }}
+            QLabel#appSubtitle, QLabel#mutedLabel {{ font-size: 12px; color: {c.TEXT_MUTED}; }}
+            QLabel#sectionLabel {{
+                font-size: 11px; font-weight: 600; letter-spacing: 1px; color: {c.TEXT_MUTED};
             }}
-            QPushButton:pressed {{
-                background: #047857;
-            }}
-        """
-
-    @staticmethod
-    def get_danger_button_style() -> str:
-        """Style for the danger button (clear)"""
-        return f"""
-            QPushButton {{
-                background: transparent;
-                color: {Colors.DANGER};
-                border: 1px solid {Colors.DANGER};
-                border-radius: 8px;
-                padding: 10px 16px;
-                font-size: 14px;
-                font-weight: 500;
-            }}
-            QPushButton:hover {{
-                background: {Colors.DANGER};
-                color: white;
-            }}
-        """
-
-    @staticmethod
-    def get_action_button_style() -> str:
-        """Style for action buttons (add)"""
-        return f"""
-            QPushButton {{
-                background: {Colors.PRIMARY};
-                color: white;
-                border: none;
-                border-radius: 8px;
-                padding: 12px 16px;
-                font-size: 14px;
-                font-weight: 500;
-            }}
-            QPushButton:hover {{
-                background: {Colors.PRIMARY_HOVER};
-            }}
-        """
-
-    @staticmethod
-    def get_photo_card_style() -> str:
-        """Style for photo cards"""
-        return f"""
-            QFrame#photoCard {{
-                background: {Colors.BG_CARD};
+            QLabel#summary {{ font-size: 13px; color: {c.TEXT_SECONDARY}; }}
+            QLabel#hint {{ font-size: 13px; color: {c.TEXT_SECONDARY}; }}
+            QFrame#dropZone {{
+                border: 2px dashed {c.BORDER_STRONG};
                 border-radius: 12px;
-                border: 1px solid {Colors.BORDER};
+                background: transparent;
             }}
-            QFrame#photoCard:hover {{
-                border-color: {Colors.PRIMARY};
-                background: {Colors.BG_HOVER};
+            QFrame#dropZone[active="true"] {{
+                border-color: {c.PRIMARY};
+                background: {c.PRIMARY_SOFT};
             }}
-        """
 
-    @staticmethod
-    def get_nav_button_style() -> str:
-        """Style for navigation buttons"""
-        return f"""
+            /* ---------- buttons ---------- */
             QPushButton {{
-                background: {Colors.BG_CARD};
-                color: {Colors.TEXT_PRIMARY};
-                border: 1px solid {Colors.BORDER};
-                border-radius: 8px;
-                font-size: 16px;
-                font-weight: bold;
+                background: {c.CONTROL}; color: {c.TEXT};
+                border: 1px solid {c.BORDER_STRONG}; border-radius: 9px;
+                padding: 0 14px; min-height: 40px; font-weight: 600;
             }}
-            QPushButton:hover {{
-                background: {Colors.PRIMARY};
-                border-color: {Colors.PRIMARY};
+            QPushButton:hover {{ background: {c.CONTROL_HOVER}; }}
+            QPushButton:focus {{ border-color: {c.PRIMARY}; }}
+            QPushButton:disabled {{ color: {c.TEXT_MUTED}; }}
+            QPushButton#primary, QPushButton#export {{
+                background: {c.PRIMARY}; color: #FFFFFF; border: none;
             }}
-            QPushButton:disabled {{
-                background: {Colors.BG_DARK};
-                color: {Colors.TEXT_MUTED};
-                border-color: {Colors.BG_DARK};
+            QPushButton#primary:hover, QPushButton#export:hover {{ background: {c.PRIMARY_HOVER}; }}
+            QPushButton#primary:focus, QPushButton#export:focus {{ border: 2px solid {c.PRIMARY_TEXT}; }}
+            QPushButton#export {{ min-height: 52px; font-size: 15px; border-radius: 11px; }}
+            QPushButton#export:disabled {{ background: {c.CHIP}; color: {c.TEXT_MUTED}; }}
+            QPushButton#dangerLink {{
+                background: transparent; border: none; color: {c.DANGER};
+                padding: 0 8px; min-height: 34px; font-weight: 500;
             }}
+            QPushButton#dangerLink:hover {{ background: {c.DANGER_SOFT}; }}
+            QPushButton#dangerLink:disabled {{ color: {c.TEXT_MUTED}; background: transparent; }}
+
+            /* segmented controls (size, language, theme) */
+            QFrame#segmentGroup {{
+                background: {c.INSET}; border: 1px solid {c.BORDER}; border-radius: 10px;
+            }}
+            QFrame#segmentGroup QPushButton {{
+                background: transparent; border: none; border-radius: 7px;
+                color: {c.TEXT_SECONDARY}; font-weight: 500; min-height: 34px; padding: 0 8px;
+            }}
+            QFrame#segmentGroup QPushButton:hover {{ color: {c.TEXT}; }}
+            QFrame#segmentGroup QPushButton:checked {{
+                background: {c.CHIP}; color: {c.TEXT}; font-weight: 600;
+                border: 1px solid {c.BORDER if Colors.THEME == LIGHT else c.CHIP};
+            }}
+            QFrame#segmentGroup QPushButton:focus {{ border: 1px solid {c.PRIMARY}; }}
+            QFrame#segmentGroup[small="true"] QPushButton {{ min-height: 28px; font-size: 12px; }}
+
+            /* ---------- preview header ---------- */
+            QWidget#header {{ background: {c.BG}; border-bottom: 1px solid {c.BORDER}; }}
+            QLabel#previewTitle {{ font-size: 18px; font-weight: 600; }}
+            QFrame#selectionPill {{
+                background: {c.CONTROL}; border: 1px solid {c.BORDER_STRONG}; border-radius: 10px;
+            }}
+            QLabel#selectionLabel {{ color: {c.PRIMARY_TEXT}; font-weight: 600; }}
+            QPushButton#iconBtn, QPushButton#iconDanger {{
+                background: {c.CHIP}; border: none; border-radius: 8px;
+                min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; padding: 0;
+            }}
+            QPushButton#iconBtn:hover {{ background: {c.PRIMARY}; }}
+            QPushButton#iconDanger:hover {{ background: {c.DANGER_SOFT}; }}
+            QPushButton#iconBtn:focus, QPushButton#iconDanger:focus {{ border: 1px solid {c.PRIMARY}; }}
+
+            /* ---------- grid ---------- */
+            QScrollArea {{ background: {c.BG}; border: none; }}
+            QPushButton#loadMore {{
+                background: {c.SURFACE}; border: 2px dashed {c.BORDER_STRONG}; border-radius: 12px;
+                min-height: 56px; font-weight: 500;
+            }}
+            QPushButton#loadMore:hover {{ border-color: {c.PRIMARY}; color: {c.PRIMARY_TEXT}; }}
+            QPushButton#loadMore[dragHover="true"] {{
+                border: 2px solid {c.PRIMARY}; background: {c.PRIMARY_SOFT}; color: {c.PRIMARY_TEXT};
+            }}
+            QLabel#emptyTitle {{ font-size: 18px; font-weight: 600; }}
+            QLabel#emptyText {{ font-size: 13px; color: {c.TEXT_MUTED}; }}
+            QPushButton#cardAction {{
+                background: {_rgba(c.OVERLAY)}; color: {c.ON_OVERLAY}; border: none; border-radius: 8px;
+                min-height: 32px; max-height: 32px; padding: 0;
+            }}
+            QPushButton#cardAction:hover {{ background: {c.PRIMARY}; }}
+
+            /* ---------- scroll bars ---------- */
+            QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: {c.BORDER_STRONG}; min-height: 30px; border-radius: 3px; }}
+            QScrollBar::handle:vertical:hover {{ background: {c.TEXT_MUTED}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+            QScrollBar:horizontal {{ height: 0; }}
+
+            /* ---------- dialogs ---------- */
+            QMessageBox, QProgressDialog {{ background: {c.SIDEBAR}; }}
+            QMessageBox QPushButton, QProgressDialog QPushButton {{ min-width: 90px; }}
+            QProgressBar {{
+                border: none; border-radius: 6px; background: {c.INSET};
+                min-height: 12px; max-height: 12px; text-align: center; color: transparent;
+            }}
+            QProgressBar::chunk {{ background: {c.PRIMARY}; border-radius: 6px; }}
         """
 
     @staticmethod
-    def get_icon_button_style(color: str = None) -> str:
-        """Style for icon buttons"""
-        bg_color = color if color else Colors.BG_CARD
+    def viewer() -> str:
+        c = Colors
         return f"""
+            QFrame#viewerFrame {{
+                background: {c.SIDEBAR}; border-radius: 16px; border: 1px solid {c.BORDER_STRONG};
+            }}
+            QFrame#viewerImage {{ background: {c.BG}; border-radius: 12px; }}
+            QLabel {{ background: transparent; color: {c.TEXT}; }}
+            QLabel#viewerTitle {{ font-size: 14px; font-weight: 600; }}
+            QLabel#viewerInfo {{ font-size: 12px; color: {c.TEXT_MUTED}; }}
+            QLabel#viewerError {{ color: {c.DANGER}; font-size: 15px; }}
             QPushButton {{
-                background: {bg_color};
-                border: none;
-                border-radius: 6px;
-                padding: 4px;
+                background: {c.CONTROL}; color: {c.TEXT}; border: 1px solid {c.BORDER_STRONG};
+                border-radius: 9px; min-height: 38px; padding: 0 16px; font-weight: 600;
             }}
-            QPushButton:hover {{
-                background: {Colors.BG_HOVER if not color else Colors.DANGER_HOVER};
+            QPushButton:hover {{ background: {c.CONTROL_HOVER}; }}
+            QPushButton#primary {{ background: {c.PRIMARY}; color: #FFFFFF; border: none; }}
+            QPushButton#primary:hover {{ background: {c.PRIMARY_HOVER}; }}
+            QPushButton#closeX {{
+                border-radius: 19px; min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px;
+                padding: 0; font-size: 20px; color: {c.TEXT_SECONDARY};
             }}
+            QPushButton#closeX:hover {{ background: {c.DANGER_SOFT}; color: {c.DANGER}; }}
         """
-
-    @staticmethod
-    def get_content_area_style() -> str:
-        """Style for the content area"""
-        return f"""
-            QFrame#contentArea {{
-                background: {Colors.BG_DARK};
-                border-radius: 16px;
-                border: 1px solid {Colors.BORDER};
-            }}
-        """
-
-    @staticmethod
-    def get_dialog_style() -> str:
-        """Style for dialogs"""
-        return f"""
-            QDialog {{
-                background: {Colors.BG_DARK};
-            }}
-            QLabel {{
-                color: {Colors.TEXT_PRIMARY};
-            }}
-            QPushButton {{
-                background: {Colors.BG_CARD};
-                color: {Colors.TEXT_PRIMARY};
-                border: 1px solid {Colors.BORDER};
-                border-radius: 8px;
-                padding: 10px 24px;
-                font-weight: 500;
-            }}
-            QPushButton:hover {{
-                background: {Colors.PRIMARY};
-                border-color: {Colors.PRIMARY};
-            }}
-        """
-
-    @staticmethod
-    def get_language_button_style(active: bool = False) -> str:
-        """Style for language toggle buttons"""
-        if active:
-            return f"""
-                QPushButton {{
-                    background: {Colors.PRIMARY};
-                    color: white;
-                    border: none;
-                    border-radius: 5px;
-                    font-weight: 600;
-                    font-size: 11px;
-                    padding: 0px;
-                    min-width: 40px;
-                    min-height: 26px;
-                }}
-            """
-        else:
-            return f"""
-                QPushButton {{
-                    background: transparent;
-                    color: {Colors.TEXT_MUTED};
-                    border: 1px solid {Colors.BORDER};
-                    border-radius: 5px;
-                    font-weight: 500;
-                    font-size: 11px;
-                    padding: 0px;
-                    min-width: 40px;
-                    min-height: 26px;
-                }}
-                QPushButton:hover {{
-                    background: {Colors.BG_HOVER};
-                    color: {Colors.TEXT_PRIMARY};
-                    border-color: {Colors.PRIMARY};
-                }}
-            """
